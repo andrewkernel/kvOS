@@ -31,7 +31,7 @@ CMake expects the KVVault checkout as a sibling by default. Use `-DKVVAULT_ROOT=
 
 ![kvOS visualizer showing the synthetic context-edit repair map](docs/repair-map.png)
 
-The browser UI runs on your own machine and calls the native CLI. The context view shows the repair plan; the optional side-by-side model runs compare original and shortened prompts via KVVault backends. The latter does not apply the repair planner to model KV tensors.
+The browser UI runs on your own machine and calls the native CLI. Choose a preset and replay **Prune → Repair → Race**. Prune shows prompt selection, Repair visualizes the synthetic KV plan, and Race starts with a projection. **Run live** compares time to first token for the original and shortened prompts through a local KVVault backend. The live comparison does not apply the repair planner to model KV tensors.
 
 ```sh
 python3.13 -m venv .venv
