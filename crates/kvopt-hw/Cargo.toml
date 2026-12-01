@@ -1,0 +1,8 @@
+[package]
+name = "kvopt-hw"
+version = "0.1.0"
+edition = "2021"
+description = "Hardware-aware unified-memory and Pareto distortion-rate KV-cache resource allocator for KVOpt"
+license = "Apache-2.0"
+
+[dependencies]

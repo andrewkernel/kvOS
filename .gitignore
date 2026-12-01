@@ -1,0 +1,13 @@
+.DS_Store
+target/
+cpp/build/
+__pycache__/
+.venv/
+.pydeps/
+*.pyc
+*.slab
+*.kvv
+*.dylib
+*.so
+/models/
+/runs/

@@ -1,0 +1,7 @@
+[package]
+name = "kvopt-prioritizer"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic and optional AI-driven LLM context prioritization and deduplication for KVOpt"
+
+[dependencies]

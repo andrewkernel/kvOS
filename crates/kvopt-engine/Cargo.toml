@@ -1,0 +1,12 @@
+[package]
+name = "kvopt-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "High-level LLM context optimization and adaptive KV-cache repair engine"
+
+[dependencies]
+kvopt-hw = { path = "../kvopt-hw" }
+kvopt-prioritizer = { path = "../kvopt-prioritizer" }
+kvopt-repair = { path = "../kvopt-repair" }
+kvopt-ffi = { path = "../kvopt-ffi" }

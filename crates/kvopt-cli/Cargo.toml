@@ -1,0 +1,17 @@
+[package]
+name = "kvopt-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI and reproducible benchmark harness for the KVOpt LLM context optimization engine"
+
+[[bin]]
+name = "kvopt"
+path = "src/main.rs"
+
+[dependencies]
+kvopt-hw = { path = "../kvopt-hw" }
+kvopt-prioritizer = { path = "../kvopt-prioritizer" }
+kvopt-repair = { path = "../kvopt-repair" }
+kvopt-ffi = { path = "../kvopt-ffi" }
+kvopt-engine = { path = "../kvopt-engine" }

@@ -1,0 +1,7 @@
+[package]
+name = "kvopt-repair"
+version = "0.1.0"
+edition = "2021"
+description = "Adaptive KV-Cache Repair Planner with block LCS diffing, RoPE shift scheduling, and boundary healing"
+
+[dependencies]

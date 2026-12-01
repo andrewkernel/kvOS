@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>kvOS — Speed Lab &amp; Adaptive KV-Cache Visualizer</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ====================================================================
+         TOP TELEMETRY BAR (Hardware-Aware Allocator)
+         ==================================================================== -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark">KV</div>
+          <div class="brand-text">
+            <span class="brand-name">kvOS</span>
+            <span class="brand-sub">Speed Lab &amp; Context Visualizer</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="telemetry-strip" aria-label="Hardware-Aware Allocator Telemetry">
+        <div class="tele-pill" id="tele-hw" title="Probed host silicon and unified memory">
+          <span class="tele-dot" id="tele-pressure-dot"></span>
+          <strong id="tele-hw-name">Probing Silicon…</strong>
+          <span class="mono" id="tele-hw-ram">—</span>
+        </div>
+
+        <div class="tier-split-pill" id="tele-tier-pill" title="L1 DRAM vs L2 Direct-I/O NVMe KV-Cache budget">
+          <span class="tier-legend-dram mono" id="tele-dram-label">L1 —</span>
+          <div class="tier-bar-track" aria-hidden="true">
+            <div class="tier-bar-dram" id="tele-dram-bar" style="width: 35%"></div>
+            <div class="tier-bar-nvme" id="tele-nvme-bar" style="width: 65%"></div>
+          </div>
+          <span class="tier-legend-nvme mono" id="tele-nvme-label">L2 —</span>
+        </div>
+
+        <div class="tele-pill" id="tele-codec-pill" title="Active KVVault compression codec">
+          <span>Codec</span>
+          <strong class="mono" id="tele-codec">—</strong>
+        </div>
+
+        <div class="tele-pill" id="tele-contention-pill" title="Unified-memory contention status">
+          <span class="tele-dot" id="tele-contention-dot"></span>
+          <span>Contention:</span>
+          <strong id="tele-contention">—</strong>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="model-select-wrap" title="Local model discovered on this machine">
+          <select id="model-select" class="model-select" aria-label="Local Model">
+            <option value="">Discovering models…</option>
+          </select>
+          <span class="select-caret" aria-hidden="true">▾</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ====================================================================
+         MAIN WORKSPACE: LEFT WORKBENCH + RIGHT VISUALIZERS
+         ==================================================================== -->
+    <div class="workspace">
+      <!-- LEFT COLUMN: INTERACTIVE CONTEXT WORKBENCH -->
+      <aside class="workbench" aria-label="Interactive Context Workbench">
+        <div class="workbench-scroll">
+          <!-- 1-Click Presets -->
+          <section class="wb-section">
+            <div class="wb-section-head">
+              <span class="wb-label">1-Click Presets</span>
+              <span class="mono" style="font-size:0.68rem; color:var(--text-muted);" id="preset-status">4 scenarios</span>
+            </div>
+            <div class="preset-grid" id="preset-grid">
+              <!-- Populated from /api/presets -->
+            </div>
+          </section>
+
+          <!-- Query, Token Budget & Mode -->
+          <section class="wb-section">
+            <div class="wb-section-head">
+              <span class="wb-label">Optimization Controls</span>
+            </div>
+            <div class="controls-card">
+              <div class="field-group">
+                <label class="field-label" for="query-input">Active Query</label>
+                <input
+                  id="query-input"
+                  class="text-input"
+                  type="text"
+                  placeholder="Enter user query for BM25 salience &amp; model run…"
+                />
+              </div>
+
+              <div class="field-group">
+                <div class="field-row">
+                  <label class="field-label" for="budget-slider">Token Budget</label>
+                  <span class="mono" style="font-size:0.75rem; color:var(--rope-text);" id="budget-readout">256 tok</span>
+                </div>
+                <input
+                  id="budget-slider"
+                  class="budget-slider"
+                  type="range"
+                  min="64"
+                  max="4096"
+                  step="16"
+                  value="256"
+                />
+                <div class="field-row" style="font-size:0.67rem; color:var(--text-muted);">
+                  <span class="mono" id="total-tokens-readout">Input: 0 tok</span>
+                  <span class="mono" id="budget-ratio-readout">Ratio: 100%</span>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <div class="field-row">
+                  <span class="field-label">Prioritization Mode</span>
+                  <span class="mono" style="font-size:0.66rem; color:var(--text-muted);" id="mode-hint">0-latency local</span>
+                </div>
+                <div class="segmented" role="group" aria-label="Optimization mode">
+                  <button type="button" class="seg-btn active-det" id="mode-det-btn" data-mode="deterministic">Deterministic</button>
+                  <button type="button" class="seg-btn" id="mode-hyb-btn" data-mode="hybrid">Hybrid AI</button>
+                </div>
+              </div>
+
+              <div class="field-group hidden" id="ai-endpoint-group">
+                <label class="field-label" for="ai-endpoint-input">AI Sidecar Endpoint (optional)</label>
+                <input
+                  id="ai-endpoint-input"
+                  class="text-input mono"
+                  type="text"
+                  placeholder="http://127.0.0.1:11434/api/generate"
+                />
+              </div>
+            </div>
+          </section>
+
+          <!-- Editable Segment List -->
+          <section class="wb-section">
+            <div class="wb-section-head">
+              <span class="wb-label">Context Segments (<span id="seg-count">0</span>)</span>
+              <div class="seg-toolbar">
+                <button type="button" class="mini-btn accent-amber" id="btn-mutate-mid" title="Edit a middle RAG chunk to trigger RoPE shift &amp; boundary healing">⚡ Mutate Mid-RAG</button>
+                <button type="button" class="mini-btn" id="btn-add-seg">+ Add</button>
+              </div>
+            </div>
+            <div class="segment-editor-list" id="segment-editor-list">
+              <!-- Populated dynamically -->
+            </div>
+          </section>
+        </div>
+
+        <!-- Sticky Workbench Actions -->
+        <div class="workbench-footer">
+          <button type="button" class="btn-primary" id="btn-analyze">
+            <span>Analyze &amp; Repair KV</span>
+          </button>
+          <div class="btn-secondary-row">
+            <button type="button" class="btn-secondary cyan-accent" id="btn-run-compare">
+              <span>▶ Run Side-by-Side</span>
+            </button>
+            <button type="button" class="btn-secondary" id="btn-run-bench">
+              <span>⚙ Hardware Bench</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- RIGHT COLUMN: VISUALIZERS STAGE -->
+      <main class="stage" role="main">
+        <div class="stage-nav">
+          <div class="nav-pills" role="tablist" aria-label="Visualizer views">
+            <button type="button" class="nav-pill active" data-view="all">All Views</button>
+            <button type="button" class="nav-pill" data-view="cinema">Live Cinema</button>
+            <button type="button" class="nav-pill" data-view="repair">Repair Map</button>
+            <button type="button" class="nav-pill" data-view="prio">Prioritization</button>
+            <button type="button" class="nav-pill" data-view="speedlab">Speed Lab</button>
+            <button type="button" class="nav-pill" data-view="bench">Benchmarks</button>
+          </div>
+          <div class="status-toast" id="status-toast" aria-live="polite">
+            <span id="status-text">Ready</span>
+          </div>
+        </div>
+
+        <div class="stage-scroll" id="stage-scroll">
+          <!-- ================================================================
+               CENTERPIECE: LIVE ENGINE CINEMA VISUALIZER (60fps Canvas + SSE)
+               ================================================================ -->
+          <section class="cinema-card" id="section-cinema" data-section="cinema" aria-label="Live Engine Cinema Visualizer">
+            <div class="cinema-head">
+              <div class="cinema-title-group">
+                <span class="live-pill" id="cinema-live-pill">
+                  <span class="pulse-dot"></span>
+                  <span id="cinema-live-label">PLAYING</span>
+                </span>
+                <div>
+                  <h1 class="viz-title" style="font-size:0.95rem;">kvOS Repair Visualizer</h1>
+                  <p class="viz-subtitle" style="font-size:0.71rem;">Synthetic cache repair visualization with a separate local model comparison</p>
+                </div>
+              </div>
+
+              <div class="cinema-controls">
+                <button type="button" class="btn-cinema-live" id="btn-watch-live">
+                  <span>▶ Watch Live Run</span>
+                </button>
+                <button type="button" class="mini-btn" id="btn-cinema-replay" title="Replay 4-scene animation">↻ Replay</button>
+                <button type="button" class="mini-btn" id="btn-cinema-pause" title="Pause or resume animation">⏸ Pause</button>
+                <div class="speed-pills" role="group" aria-label="Animation speed">
+                  <button type="button" class="speed-pill" data-speed="0.5">0.5×</button>
+                  <button type="button" class="speed-pill active" data-speed="1">1×</button>
+                  <button type="button" class="speed-pill" data-speed="2">2×</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="cinema-stepper" role="tablist" aria-label="Cinema scenes">
+              <button type="button" class="scene-step-btn active" data-scene="0">
+                <span class="scene-num">1</span>
+                <span>Ingest &amp; Dedup</span>
+              </button>
+              <button type="button" class="scene-step-btn" data-scene="1">
+                <span class="scene-num">2</span>
+                <span>M5 NVMe Tiering</span>
+              </button>
+              <button type="button" class="scene-step-btn" data-scene="2">
+                <span class="scene-num">3</span>
+                <span>NEON RoPE Repair</span>
+              </button>
+              <button type="button" class="scene-step-btn" data-scene="3">
+                <span class="scene-num">4</span>
+                <span>Live Token Race</span>
+              </button>
+            </div>
+
+            <div class="cinema-viewport">
+              <canvas id="cinema-canvas" aria-label="Animated KVOpt execution pipeline"></canvas>
+            </div>
+
+            <div class="cinema-footer">
+              <div class="cinema-caption-row">
+                <div class="cinema-caption" id="cinema-caption">
+                  <strong>Scene 1 — Context Ingestion &amp; SimHash Dedup:</strong> Initializing live KVOpt pipeline…
+                </div>
+                <span class="mono" style="font-size:0.7rem; color:var(--text-muted); flex-shrink:0;" id="cinema-timecode">00:00 / 16s</span>
+              </div>
+              <div class="cinema-progress-track">
+                <div class="cinema-progress-fill" id="cinema-progress-fill"></div>
+              </div>
+            </div>
+
+            <!-- Live SSE Dual Token-Stream Panel (expands automatically during Watch Live Run) -->
+            <div class="cinema-stream-grid hidden" id="cinema-stream-grid">
+              <div class="stream-pane opt-pane">
+                <div class="stream-pane-head">
+                  <strong style="color:var(--reuse-text);">KVOpt Optimized + Repaired</strong>
+                  <span class="mono" style="color:var(--reuse-text);" id="stream-opt-timer">Waiting…</span>
+                </div>
+                <div class="stream-pane-text" id="stream-opt-text"></div>
+              </div>
+              <div class="stream-pane cold-pane">
+                <div class="stream-pane-head">
+                  <strong style="color:var(--prune-text);">Cold / Unoptimized Baseline</strong>
+                  <span class="mono" style="color:var(--prune-text);" id="stream-cold-timer">Queued…</span>
+                </div>
+                <div class="stream-pane-text" id="stream-cold-text"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Hero KPI Strip -->
+          <section class="kpi-grid" aria-label="Key Optimization Metrics">
+            <div class="kpi-card">
+              <span class="kpi-label">Context Reduction</span>
+              <span class="kpi-value emerald" id="kpi-tokens">—</span>
+              <span class="kpi-sub" id="kpi-tokens-sub">Run Analyze to inspect</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Estimated Prefill FLOPs Saved</span>
+              <span class="kpi-value cyan" id="kpi-flops">—</span>
+              <span class="kpi-sub" id="kpi-flops-sub">Modeled vs cold prefill</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Synthetic Attention Fidelity</span>
+              <span class="kpi-value violet" id="kpi-fidelity">—</span>
+              <span class="kpi-sub" id="kpi-fidelity-sub">Synthetic cosine vs full recompute</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">NEON + KVVault Latency</span>
+              <span class="kpi-value amber" id="kpi-latency">—</span>
+              <span class="kpi-sub" id="kpi-latency-sub">End-to-end Rust+C++20</span>
+            </div>
+          </section>
+
+          <!-- ================================================================
+               VISUALIZER 2: ADAPTIVE KV-CACHE REPAIR MAP (SIGNATURE VISUAL)
+               ================================================================ -->
+          <section class="viz-card" id="section-repair" data-section="repair">
+            <div class="viz-head">
+              <div class="viz-title-wrap">
+                <h2 class="viz-title">
+                  Adaptive KV-Cache Repair Map
+                  <span class="badge badge-cyan" id="repair-mode-badge">RoPE Phase Shift + Boundary Heal</span>
+                </h2>
+                <p class="viz-subtitle">Synthetic KV blocks before and after a context edit</p>
+              </div>
+              <div class="legend-row">
+                <span class="legend-item"><span class="legend-swatch reuse"></span>ReusePrefix</span>
+                <span class="legend-item"><span class="legend-swatch recompute"></span>RecomputeSpan</span>
+                <span class="legend-item"><span class="legend-swatch rope"></span>RopeShiftReuse</span>
+                <span class="legend-item"><span class="legend-swatch heal"></span>BoundaryHeal</span>
+              </div>
+            </div>
+
+            <div class="viz-body">
+              <!-- Dual Block Timeline -->
+              <div class="timeline-stage">
+                <div class="timeline-track-wrap">
+                  <div class="timeline-track-label">
+                    <span>Previous Cached Context (KVVault L1/L2)</span>
+                    <span id="prev-blocks-meta">0 blocks</span>
+                  </div>
+                  <div class="block-track" id="prev-block-track">
+                    <div class="empty-state" style="width:100%; padding:14px;">Select a preset or click Analyze &amp; Repair KV</div>
+                  </div>
+                </div>
+
+                <div class="timeline-track-wrap">
+                  <div class="timeline-track-label">
+                    <span>New Mutated Context — Adaptive Repair Plan</span>
+                    <span id="new-blocks-meta">0 blocks</span>
+                  </div>
+                  <div class="block-track" id="new-block-track">
+                    <div class="empty-state" style="width:100%; padding:14px;">Click any block below to inspect Δpos shift &amp; boundary drift</div>
+                  </div>
+                </div>
+
+                <div class="block-inspector" id="block-inspector">
+                  <span>Click any block in the repair timeline to inspect exact token span, RoPE Δpos rotation, and boundary healing layers.</span>
+                </div>
+              </div>
+
+              <!-- Comparison Bars + Attention Fidelity Gauge -->
+              <div class="repair-analytics-grid">
+                <div class="sub-panel">
+                  <div class="sub-panel-title">
+                    <span>Prefill Compute: Cold vs. Naive Prefix vs. KVOpt Adaptive</span>
+                    <span class="badge badge-emerald" id="kvvault-ratio-badge">NVMe —</span>
+                  </div>
+                  <div class="bar-list" id="repair-comparison-bars">
+                    <div class="bar-row">
+                      <div class="bar-row-head">
+                        <span class="bar-row-label">Cold Prefill (No Cache)</span>
+                        <span class="bar-row-meta" id="bar-cold-meta">—</span>
+                      </div>
+                      <div class="bar-track"><div class="bar-fill cold" id="bar-cold-fill" style="width:100%"></div></div>
+                    </div>
+                    <div class="bar-row">
+                      <div class="bar-row-head">
+                        <span class="bar-row-label">Naive Prefix Cache (Invalidates Suffix)</span>
+                        <span class="bar-row-meta" id="bar-naive-meta">—</span>
+                      </div>
+                      <div class="bar-track"><div class="bar-fill naive" id="bar-naive-fill" style="width:65%"></div></div>
+                    </div>
+                    <div class="bar-row">
+                      <div class="bar-row-head">
+                        <span class="bar-row-label">KVOpt Adaptive Repair (RoPE Shift + Heal)</span>
+                        <span class="bar-row-meta" id="bar-adaptive-meta">—</span>
+                      </div>
+                      <div class="bar-track"><div class="bar-fill adaptive" id="bar-adaptive-fill" style="width:20%"></div></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sub-panel">
+                  <div class="sub-panel-title">
+                    <span>Attention Fidelity (NEON Verification)</span>
+                    <span class="badge badge-violet" id="neon-badge">ARM64 NEON</span>
+                  </div>
+                  <div class="fidelity-layout">
+                    <div class="gauge-wrap">
+                      <svg class="gauge-svg" viewBox="0 0 120 120" aria-hidden="true">
+                        <circle class="gauge-track" cx="60" cy="60" r="48"></circle>
+                        <circle
+                          class="gauge-arc"
+                          id="fidelity-gauge-arc"
+                          cx="60" cy="60" r="48"
+                          stroke-dasharray="301.59"
+                          stroke-dashoffset="301.59"
+                        ></circle>
+                      </svg>
+                      <div class="gauge-center">
+                        <span class="gauge-val" id="gauge-cos-val">—</span>
+                        <span class="gauge-lbl">Cosine Sim</span>
+                      </div>
+                    </div>
+                    <div class="fidelity-stats">
+                      <div class="fstat-row">
+                        <span class="fstat-key">Unshifted Baseline</span>
+                        <span class="fstat-val warn" id="fstat-unshifted">—</span>
+                      </div>
+                      <div class="fstat-row">
+                        <span class="fstat-key">Rel. L2 Error Drop</span>
+                        <span class="fstat-val good" id="fstat-l2-drop">—</span>
+                      </div>
+                      <div class="fstat-row">
+                        <span class="fstat-key">NEON RoPE Shift</span>
+                        <span class="fstat-val cyan" id="fstat-rope-us">—</span>
+                      </div>
+                      <div class="fstat-row">
+                        <span class="fstat-key">KVVault Storage</span>
+                        <span class="fstat-val" id="fstat-kvvault">—</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ================================================================
+               VISUALIZER 1: CONTEXT PRIORITIZATION & SIMHASH DEDUPLICATION
+               ================================================================ -->
+          <section class="viz-card" id="section-prio" data-section="prio">
+            <div class="viz-head">
+              <div class="viz-title-wrap">
+                <h2 class="viz-title">
+                  Context Prioritization &amp; SimHash Deduplication
+                  <span class="badge badge-emerald" id="prio-savings-badge">—</span>
+                </h2>
+                <p class="viz-subtitle">Deterministic 5-factor salience scoring (BM25, Role, Recency, Sink, Info Density) &amp; near-duplicate folding</p>
+              </div>
+              <div class="prio-counts" id="prio-counts">
+                <span class="badge badge-emerald" id="cnt-kept">Kept: 0</span>
+                <span class="badge badge-amber" id="cnt-dedup">Dedup: 0</span>
+                <span class="badge badge-terra" id="cnt-pruned">Pruned: 0</span>
+              </div>
+            </div>
+
+            <div class="viz-body">
+              <div class="prio-cards-grid" id="prio-cards-grid">
+                <div class="empty-state" style="grid-column: 1 / -1;">Click <strong>Analyze &amp; Repair KV</strong> to inspect per-segment salience breakdown.</div>
+              </div>
+
+              <details class="prompt-preview-details">
+                <summary>View Assembled Optimized Prompt (<span class="mono" id="opt-prompt-len">0 chars</span>)</summary>
+                <pre class="prompt-preview-pre" id="opt-prompt-preview">—</pre>
+              </details>
+            </div>
+          </section>
+
+          <!-- ================================================================
+               VISUALIZER 3: SIDE-BY-SIDE LOCAL MODEL SPEED LAB
+               ================================================================ -->
+          <section class="viz-card" id="section-speedlab" data-section="speedlab">
+            <div class="viz-head">
+              <div class="viz-title-wrap">
+                <h2 class="viz-title">
+                  Side-by-Side Local Model Speed Lab
+                  <span class="badge badge-cyan" id="speedlab-model-badge">Ready</span>
+                </h2>
+                <p class="viz-subtitle">Real local model execution: original prompt vs. shortened prompt with prefix caching</p>
+              </div>
+              <button type="button" class="mini-btn" id="btn-rerun-compare">↻ Re-run Compare</button>
+            </div>
+
+            <div class="viz-body" id="speedlab-body">
+              <div class="empty-state" id="speedlab-empty">
+                Click <strong>▶ Run Side-by-Side</strong> in the left workbench to race the selected local model on the raw unoptimized context vs. KVOpt's optimized context.
+              </div>
+
+              <div class="hidden" id="speedlab-results">
+                <div class="speedup-banner">
+                  <div class="speedup-hero">
+                    <span class="speedup-big" id="speedup-ttft-x">—×</span>
+                    <span class="speedup-desc" id="speedup-headline">Faster Time-to-First-Token with KVOpt</span>
+                  </div>
+                  <div class="prio-counts">
+                    <span class="badge badge-emerald" id="speedup-tok-saved">—% prompt tokens</span>
+                    <span class="badge badge-cyan" id="speedup-total-x">—× total latency</span>
+                  </div>
+                </div>
+
+                <!-- TTFT Race Bars -->
+                <div class="sub-panel">
+                  <div class="sub-panel-title">
+                    <span>Measured TTFT Race (Lower is Faster)</span>
+                    <span class="mono" style="font-size:0.7rem; color:var(--text-muted);" id="speedlab-backend-note">—</span>
+                  </div>
+                  <div class="bar-list">
+                    <div class="bar-row">
+                      <div class="bar-row-head">
+                        <span class="bar-row-label">Cold / Unoptimized Baseline</span>
+                        <span class="bar-row-meta" id="race-cold-meta">—</span>
+                      </div>
+                      <div class="bar-track"><div class="bar-fill cold" id="race-cold-fill" style="width:100%"></div></div>
+                    </div>
+                    <div class="bar-row">
+                      <div class="bar-row-head">
+                        <span class="bar-row-label">KVOpt Optimized + Repaired</span>
+                        <span class="bar-row-meta" id="race-opt-meta">—</span>
+                      </div>
+                      <div class="bar-track"><div class="bar-fill emerald" id="race-opt-fill" style="width:40%"></div></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Split Output Panels -->
+                <div class="compare-split">
+                  <div class="compare-col-card cold-col">
+                    <div class="compare-col-head">
+                      <strong style="font-size:0.84rem;">Cold / Unoptimized</strong>
+                      <span class="badge badge-terra">Full Raw Context</span>
+                    </div>
+                    <div class="compare-metrics">
+                      <div class="cmetric">
+                        <span class="cmetric-lbl">TTFT</span>
+                        <span class="cmetric-val cold" id="cold-ttft">—</span>
+                      </div>
+                      <div class="cmetric">
+                        <span class="cmetric-lbl">Throughput</span>
+                        <span class="cmetric-val" id="cold-tps">—</span>
+                      </div>
+                      <div class="cmetric">
+                        <span class="cmetric-lbl">Prompt Tok</span>
+                        <span class="cmetric-val" id="cold-ptok">—</span>
+                      </div>
+                    </div>
+                    <div class="compare-output" id="cold-output">—</div>
+                  </div>
+
+                  <div class="compare-col-card opt-col">
+                    <div class="compare-col-head">
+                      <strong style="font-size:0.84rem;">KVOpt Optimized</strong>
+                      <span class="badge badge-emerald" id="opt-cache-badge">Shortened + Cached</span>
+                    </div>
+                    <div class="compare-metrics">
+                      <div class="cmetric">
+                        <span class="cmetric-lbl">TTFT</span>
+                        <span class="cmetric-val fast" id="opt-ttft">—</span>
+                      </div>
+                      <div class="cmetric">
+                        <span class="cmetric-lbl">Throughput</span>
+                        <span class="cmetric-val" id="opt-tps">—</span>
+                      </div>
+                      <div class="cmetric">
+                        <span class="cmetric-lbl">Prompt Tok</span>
+                        <span class="cmetric-val fast" id="opt-ptok">—</span>
+                      </div>
+                    </div>
+                    <div class="compare-output" id="opt-output">—</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ================================================================
+               HARDWARE & NEON BENCHMARK RESULTS
+               ================================================================ -->
+          <section class="viz-card" id="section-bench" data-section="bench">
+            <div class="viz-head">
+              <div class="viz-title-wrap">
+                <h2 class="viz-title">
+                  Hardware &amp; NEON Kernel Benchmark Suite
+                  <span class="badge badge-amber" id="bench-status-badge">On-Demand</span>
+                </h2>
+                <p class="viz-subtitle">Live execution of <code class="mono">kvopt bench --json</code> on this host</p>
+              </div>
+              <button type="button" class="mini-btn" id="btn-bench-inline">⚙ Run Bench</button>
+            </div>
+            <div class="viz-body" id="bench-body">
+              <div class="empty-state" id="bench-empty">
+                Click <strong>⚙ Hardware Bench</strong> to run the real Rust + C++20 NEON &amp; KVVault benchmark suite on this machine.
+              </div>
+              <div class="hidden" id="bench-results"></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
